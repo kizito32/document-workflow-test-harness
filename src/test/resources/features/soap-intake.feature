@@ -5,6 +5,15 @@ Feature: SOAP intake
     * configure retry = { count: 40, interval: 200 }
     * def envelope = function(inner) { return '<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"><soapenv:Body>' + inner + '</soapenv:Body></soapenv:Envelope>' }
     * def Utils = Java.type('io.github.kizito32.harness.HarnessUtils')
+    * def operations =
+      """
+      {
+        unknownType: '<SubmitDocumentRequest><title>T</title><type>LETTER</type><content>long enough content</content></SubmitDocumentRequest>',
+        blankTitle: '<SubmitDocumentRequest><title> </title><type>INVOICE</type><content>long enough content</content></SubmitDocumentRequest>',
+        unknownOp: '<DeleteEverythingRequest/>',
+        unknownDoc: '<GetDocumentStatusRequest><documentId>nope</documentId></GetDocumentStatusRequest>'
+      }
+      """
 
   Scenario: A document submitted over SOAP is processed and filed downstream
     * def content = 'Invoice 42 submitted over SOAP, total R 1 200.00'
@@ -51,18 +60,18 @@ Feature: SOAP intake
   Scenario Outline: SOAP faults are returned for bad requests - <name>
     Given url baseUrl + '/soap/documents'
     And header Content-Type = 'text/xml'
-    And request envelope(inner)
+    And request envelope(operations[key])
     When method post
     Then status 500
     And match karate.xmlPath(response, '//faultcode') == 'soapenv:Client'
     And match karate.xmlPath(response, '//faultstring') contains expected
 
     Examples:
-      | name           | inner                                                                                                           | expected                    |
-      | unknown type   | '<SubmitDocumentRequest><title>T</title><type>LETTER</type><content>long enough content</content></SubmitDocumentRequest>' | 'Unknown document type'     |
-      | blank title    | '<SubmitDocumentRequest><title> </title><type>INVOICE</type><content>long enough content</content></SubmitDocumentRequest>' | 'title must not be blank'   |
-      | unknown op     | '<DeleteEverythingRequest/>'                                                                                    | 'Unknown operation'         |
-      | unknown doc id | '<GetDocumentStatusRequest><documentId>nope</documentId></GetDocumentStatusRequest>'                            | 'No document with id nope'  |
+      | name           | key         | expected                   |
+      | unknown type   | unknownType | Unknown document type      |
+      | blank title    | blankTitle  | title must not be blank    |
+      | unknown op     | unknownOp   | Unknown operation          |
+      | unknown doc id | unknownDoc  | No document with id nope   |
 
   Scenario: Malformed XML returns a SOAP fault
     Given url baseUrl + '/soap/documents'

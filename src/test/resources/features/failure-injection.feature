@@ -4,17 +4,18 @@ Feature: Failure injection - failures are tracked and nothing reaches downstream
     * call read('classpath:common/reset.feature')
     * def statusOf = function(entry) { return entry.status }
 
-  Scenario Outline: A failure at <step> fails the document and keeps it out of the archive
+  Scenario Outline: A failure at <faultStep> fails the document and keeps it out of the archive
     Given url baseUrl
-    And path 'admin', 'faults', step
+    And path 'admin', 'faults', faultStep
     When method post
     Then status 200
-    And match response == [step]
+    And match response == '#[1]'
+    And match response[0] == faultStep
 
     * def result = call read('classpath:common/submit-and-wait.feature') { title: 'Doomed doc', type: 'CONTRACT', content: 'A contract that cannot be filed' }
     * match result.doc.status == 'FAILED'
     * def last = result.doc.history[result.doc.history.length - 1]
-    * match last.message == 'Fault injected at step ' + step
+    * match last.message == 'Fault injected at step ' + faultStep
 
     Given url baseUrl
     And path 'downstream', 'archive', result.id
@@ -22,10 +23,10 @@ Feature: Failure injection - failures are tracked and nothing reaches downstream
     Then status 404
 
     Examples:
-      | step     |
-      | VALIDATE |
-      | CONVERT  |
-      | ARCHIVE  |
+      | faultStep |
+      | VALIDATE  |
+      | CONVERT   |
+      | ARCHIVE   |
 
   Scenario: A failure at ARCHIVE keeps the history of the steps that did succeed
     Given url baseUrl
