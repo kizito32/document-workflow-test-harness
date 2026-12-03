@@ -77,11 +77,14 @@ class ScreenshotsTest {
             submit(page, "Coffee receipt", "RECEIPT", "tiny");
             waitForStatus(page, "Coffee receipt", "REJECTED");
 
-            send("POST", "/admin/faults/ARCHIVE");
+            Locator archiveFault = page.getByTestId("fault-ARCHIVE");
+            archiveFault.click();
+            assertThat(archiveFault).hasAttribute("aria-pressed", "true");
             submit(page, "Contract that cannot be filed", "CONTRACT", "Archive is down while this is submitted");
             waitForStatus(page, "Contract that cannot be filed", "FAILED");
-            send("DELETE", "/admin/faults");
-
+            archiveFault.click();
+            assertThat(archiveFault).hasAttribute("aria-pressed", "false");
+            page.mouse().move(0, 0);
             page.waitForTimeout(SETTLE_MS);
             fullPage(page, dir.resolve("02-pipeline-overview.png"));
 

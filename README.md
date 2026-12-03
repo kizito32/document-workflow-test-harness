@@ -113,9 +113,22 @@ or with Docker:
 docker compose up --build    # http://localhost:8080
 ```
 
-Open http://localhost:8080 to submit a document and watch it move through the pipeline.
+Open http://localhost:8080 to use the status page.
 
 ![The status page, ready for a first document](docs/screenshots/01-status-page.png)
+
+The page is a small dashboard on top of the same REST API the tests use:
+
+- **Live summary cards** count total, archived, in-progress and rejected-or-failed documents.
+- **A stepper per document** shows each step as it happens (a spinner on the active step), with timestamps, the PDF/A format, a short checksum and the total processing time.
+- **Filters** narrow the list to in-progress, archived or needs-attention documents.
+- **Sample chips** fill the form with an invoice, a contract, or a deliberately too-short document.
+- **"Break it on purpose"** toggles an injected failure at `VALIDATE`, `CONVERT` or `ARCHIVE`, and **Reset demo** clears everything.
+- **A health pill** in the header shows whether the API is up.
+
+It also works on a phone, where the stepper turns vertical:
+
+<img src="docs/screenshots/05-mobile.png" alt="The status page on a phone, with documents shown as vertical steppers" width="320">
 
 ## Try it
 
@@ -262,6 +275,7 @@ Invalid input, unknown operations, unknown ids and malformed XML all return a `s
 | Method | Path | Purpose |
 |---|---|---|
 | `POST` | `/admin/faults/{VALIDATE\|CONVERT\|ARCHIVE}` | Make that step fail for subsequent documents |
+| `DELETE` | `/admin/faults/{VALIDATE\|CONVERT\|ARCHIVE}` | Clear one injected failure, leaving any others active |
 | `GET` | `/admin/faults` | List active faults |
 | `DELETE` | `/admin/faults` | Clear all faults |
 | `POST` | `/admin/reset` | Clear documents, the downstream archive and all faults |
@@ -297,7 +311,7 @@ The submission is accepted and the first two steps succeed. The history then end
 "status": "FAILED"
 ```
 
-and the downstream lookup returns `404`: the pipeline looked healthy right up to the last step, but the archive has no record of the document. That gap is what a test checking only the first response would miss, and what [`failure-injection.feature`](src/test/resources/features/failure-injection.feature) asserts. The failed document is also visible on the status page (the red `FAILED` card in the first screenshot).
+and the downstream lookup returns `404`: the pipeline looked healthy right up to the last step, but the archive has no record of the document. That gap is what a test checking only the first response would miss, and what [`failure-injection.feature`](src/test/resources/features/failure-injection.feature) asserts. The failed document is also visible on the status page (the red `FAILED` badge and stepper in the first overview screenshot), and you can trigger the same failure from the "Break it on purpose" card instead of curl.
 
 ## Testing
 
@@ -337,24 +351,26 @@ mvn test -Dtest=ExternalKarateTest -Dharness.external.url=http://localhost:8080
 
 Karate writes an HTML report to `target/karate-reports/karate-summary.html`. CI uploads it as an artifact on every run.
 
-![Karate summary report: 4 features, 26 scenarios, all passing](docs/screenshots/04-karate-report.png)
+![Karate summary report: 4 features, 27 scenarios, all passing](docs/screenshots/04-karate-report.png)
 
 ### What's covered
 
-**26 Karate scenarios** across four features, plus **3 Playwright UI tests**.
+**27 Karate scenarios** across four features, plus **5 Playwright UI tests**.
 
 | Feature | Scenarios | What it checks |
 |---|---|---|
 | [`rest-document-lifecycle`](src/test/resources/features/rest-document-lifecycle.feature) | 6 | `202` on submit, polling to `ARCHIVED`, the exact step history, the independent checksum, the downstream record, the history endpoint, rejection of short content, newest-first ordering, `404`s |
 | [`rest-validation`](src/test/resources/features/rest-validation.feature) | 7 | Five invalid payloads (blank or missing title, missing type, blank content, unknown type) each get a `400` with a specific message, an over-long title is rejected, and nothing is stored after a failed validation |
 | [`soap-intake`](src/test/resources/features/soap-intake.feature) | 7 | Submit and track over SOAP then confirm downstream, cross-channel visibility through REST, four SOAP-fault cases, malformed XML |
-| [`failure-injection`](src/test/resources/features/failure-injection.feature) | 6 | A failure at each of the three steps fails the document with the right message and keeps it out of the archive, earlier history is preserved, recovery once the fault is cleared, unknown fault step rejected |
+| [`failure-injection`](src/test/resources/features/failure-injection.feature) | 7 | A failure at each of the three steps fails the document with the right message and keeps it out of the archive, earlier history is preserved, recovery once the fault is cleared, clearing one fault leaves others active, unknown fault step rejected |
 
 | UI test | What it checks |
 |---|---|
 | `submittedDocumentIsTrackedThroughEveryStep` | A document submitted through the page reaches `ARCHIVED`, with all four history entries and the filing reference |
 | `invalidSubmissionShowsTheValidationMessageAndAddsNothing` | The validation message appears and no document is added |
 | `injectedFailureIsVisibleOnThePage` | An injected `ARCHIVE` failure shows as `FAILED` with the right message |
+| `summaryCardsAndFiltersReflectTheDocuments` | The summary counts update and the "Needs attention" filter shows only the rejected document |
+| `failureToggleInjectsAndClearsAFault` | The "Fail at ARCHIVE" toggle makes a document fail, and clearing it lets the next one succeed |
 
 ### Writing a new scenario
 
@@ -400,7 +416,7 @@ src/main/java/io/github/kizito32/harness/
     model/        DocumentRecord, statuses, request and history types
     service/      PipelineService, DownstreamArchive, FaultRegistry, DocumentRepository
     web/          REST, SOAP, downstream and admin controllers, error handling
-src/main/resources/static/    the status page
+src/main/resources/static/    the status page (index.html) and its self-hosted font
 src/test/java/…               Karate runners, Playwright tests, helpers
 src/test/resources/features/  Karate features
 src/test/resources/common/    reusable Karate steps (reset, submit-and-wait)
@@ -439,3 +455,8 @@ Dockerfile, docker-compose.yml
 ## License
 
 [MIT](LICENSE)
+
+### Credits
+
+- The status page's visual style is inspired by the [Positivus landing page design](https://www.figma.com/design/geM3Bqo60PiHpc4P1pXmR6/Positivus-Landing-Page-Design--Community-) (Figma Community). The layout, code and illustration here are my own.
+- Typeface: [Space Grotesk](https://github.com/floriankarsten/space-grotesk), self-hosted under the SIL Open Font License (see [`fonts/OFL.txt`](src/main/resources/static/fonts/OFL.txt)).
