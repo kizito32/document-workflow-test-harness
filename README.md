@@ -1,23 +1,50 @@
 # Document Workflow Test Harness
 
 [![CI](https://github.com/kizito32/document-workflow-test-harness/actions/workflows/ci.yml/badge.svg)](https://github.com/kizito32/document-workflow-test-harness/actions/workflows/ci.yml)
+![Java 17](https://img.shields.io/badge/Java-17-blue)
+![Spring Boot 3.5](https://img.shields.io/badge/Spring%20Boot-3.5-6db33f)
+![Karate](https://img.shields.io/badge/API%20tests-Karate-orange)
+![Playwright](https://img.shields.io/badge/UI%20tests-Playwright-2ead33)
+![License: MIT](https://img.shields.io/badge/License-MIT-lightgrey)
 
 A small, self-contained **document processing pipeline** and the **end-to-end test harness** that verifies it.
 
-Documents arrive over **REST or SOAP**, move asynchronously through `RECEIVED → VALIDATED → CONVERTED → ARCHIVED`, and are handed to a simulated **downstream filing system**. The tests don't just check the response to a request. They follow each document through its steps and confirm the data actually arrived downstream, intact. Failures can be injected at any step, so the negative paths are tested too.
+Documents arrive over **REST or SOAP**, move asynchronously through `RECEIVED → VALIDATED → CONVERTED → ARCHIVED`, and are handed to a simulated **downstream filing system**. The tests don't stop at the response to a request. They follow each document through its steps and confirm the data actually arrived downstream, intact. Failures can be injected at any step, so the negative paths are tested as seriously as the happy path.
 
-I built this to show how I approach API-level test automation: black-box tests against real endpoints, polling for asynchronous outcomes, and checking downstream effects instead of trusting a `200 OK`.
+![The status page after four documents have been processed: two archived, one rejected, one failed](docs/screenshots/02-pipeline-overview.png)
 
-> All data here is made up, and the pipeline is a stand-in for a real integration landscape.
+> All data in this project is made up. The pipeline is a stand-in for a realistic multi-system integration, built to show how I approach API-level test automation.
 
-## What's in it
+## Contents
 
-| Layer | What it does |
+- [What this demonstrates](#what-this-demonstrates)
+- [How it works](#how-it-works)
+- [Quick start](#quick-start)
+- [Try it](#try-it)
+- [API reference](#api-reference)
+- [Failure injection](#failure-injection)
+- [Testing](#testing)
+- [Continuous integration](#continuous-integration)
+- [Configuration](#configuration)
+- [Project layout](#project-layout)
+- [Design decisions and limitations](#design-decisions-and-limitations)
+- [Troubleshooting](#troubleshooting)
+- [Ideas for next steps](#ideas-for-next-steps)
+
+## What this demonstrates
+
+| Skill | Where to look |
 |---|---|
-| **Application** (Spring Boot 3, Java 17) | REST API, a small SOAP 1.1 endpoint, an async pipeline, an in-memory downstream archive, fault injection, and a status web page |
-| **API tests** ([Karate](https://github.com/karatelabs/karate)) | REST and SOAP flows, downstream verification, input validation, failure injection |
-| **UI tests** ([Playwright for Java](https://playwright.dev/java/)) | Submits documents through the status page and checks what a user sees |
-| **CI** (GitHub Actions) | Runs everything on every push, then runs the same Karate suite against the Docker container |
+| Testing **asynchronous** systems without fixed sleeps | Karate `retry until` in [`submit-and-wait.feature`](src/test/resources/common/submit-and-wait.feature) |
+| **Verifying downstream effects**, not just responses | The lifecycle feature checks the archive record and an independently computed SHA-256 |
+| **REST and SOAP** API testing | [`rest-*.feature`](src/test/resources/features) and [`soap-intake.feature`](src/test/resources/features/soap-intake.feature) |
+| **Negative-path testing** with deliberate fault injection | [`failure-injection.feature`](src/test/resources/features/failure-injection.feature) |
+| **UI testing** in a real browser | [`StatusPageUiTest`](src/test/java/io/github/kizito32/harness/StatusPageUiTest.java) (Playwright for Java) |
+| **Test design**: reusable steps, data-driven scenarios, isolated state | [`common/`](src/test/resources/common), Scenario Outlines, reset before every scenario |
+| **CI/CD** with Docker | [`ci.yml`](.github/workflows/ci.yml) runs the suite in-process and against the container |
+| **Spring Boot** service design | Validation, async processing, error handling, health checks |
+
+## How it works
 
 ```mermaid
 flowchart LR
@@ -26,7 +53,7 @@ flowchart LR
     UI[Status page] --> API
     subgraph App[Spring Boot app]
         API[Intake: /api and /soap] --> P[Async pipeline]
-        P -->|RECEIVED, VALIDATED, CONVERTED| H[(History)]
+        P -->|every transition| H[(Document history)]
         P -->|ARCHIVED| D[Downstream archive]
         F[Fault injection] -.-> P
     end
@@ -34,7 +61,45 @@ flowchart LR
     T -->|confirm arrival| D
 ```
 
-## Run it
+### Document lifecycle
+
+Submission returns straight away with `202 Accepted`. A worker thread then moves the document through the steps, pausing briefly between them, and records every transition in the document's history.
+
+```mermaid
+stateDiagram-v2
+    [*] --> RECEIVED
+    RECEIVED --> VALIDATED: content OK
+    RECEIVED --> REJECTED: content too short
+    RECEIVED --> FAILED: VALIDATE fault
+    VALIDATED --> CONVERTED: converted to PDF/A
+    VALIDATED --> FAILED: CONVERT fault
+    CONVERTED --> ARCHIVED: filed downstream
+    CONVERTED --> FAILED: ARCHIVE fault
+    ARCHIVED --> [*]
+    REJECTED --> [*]
+    FAILED --> [*]
+```
+
+### What a test does
+
+```mermaid
+sequenceDiagram
+    participant T as Karate test
+    participant A as Application
+    participant D as Downstream archive
+    T->>A: POST /api/documents
+    A-->>T: 202 Accepted (status RECEIVED)
+    loop until a terminal status
+        T->>A: GET /api/documents/{id}
+        A-->>T: current status and history
+    end
+    T->>T: assert ARCHIVED and exact step history
+    T->>D: GET /downstream/archive/{id}
+    D-->>T: checksum, format, filing reference
+    T->>T: assert checksum equals one computed independently
+```
+
+## Quick start
 
 You need **Java 17** and **Maven**. Docker is optional.
 
@@ -50,51 +115,204 @@ docker compose up --build    # http://localhost:8080
 
 Open http://localhost:8080 to submit a document and watch it move through the pipeline.
 
-### Try it from the command line
+![The status page, ready for a first document](docs/screenshots/01-status-page.png)
+
+## Try it
+
+All of the output below was captured from the running container in CI.
+
+### Submit a document over REST
 
 ```bash
-# Submit over REST (returns 202 straight away, processing continues in the background)
-curl -s -X POST localhost:8080/api/documents \
+curl -i -X POST localhost:8080/api/documents \
   -H 'Content-Type: application/json' \
   -d '{"title":"Invoice 1","type":"INVOICE","content":"Invoice 1: total 100.00"}'
-
-# Follow it
-curl -s localhost:8080/api/documents/<id>
-
-# Check it arrived downstream
-curl -s localhost:8080/downstream/archive/<id>
 ```
 
+```http
+HTTP/1.1 202
+Location: /api/documents/e9f49dc3-a146-406c-ad41-fbf943658c5c
+Content-Type: application/json
+
+{"id":"e9f49dc3-a146-406c-ad41-fbf943658c5c","title":"Invoice 1","type":"INVOICE","checksum":"c0439b9e…cdae6","createdAt":"2026-12-03T08:52:19.155341402Z","history":[{"status":"RECEIVED","message":"Document received","timestamp":"2026-12-03T08:52:19.155544886Z"}],"status":"RECEIVED","convertedFormat":null}
+```
+
+### Follow it through the pipeline
+
 ```bash
-# Submit over SOAP
-curl -s -X POST localhost:8080/soap/documents -H 'Content-Type: text/xml' -d '
+curl localhost:8080/api/documents/e9f49dc3-a146-406c-ad41-fbf943658c5c
+```
+
+```json
+{
+    "id": "e9f49dc3-a146-406c-ad41-fbf943658c5c",
+    "title": "Invoice 1",
+    "type": "INVOICE",
+    "checksum": "c0439b9e4f921b2261932cdc4a020bff520ce8ef9b96a8cdb9e06782dd9cdae6",
+    "createdAt": "2026-12-03T08:52:19.155341402Z",
+    "history": [
+        { "status": "RECEIVED",  "message": "Document received",   "timestamp": "2026-12-03T08:52:19.155544886Z" },
+        { "status": "VALIDATED", "message": "Validation passed",   "timestamp": "2026-12-03T08:52:19.306175537Z" },
+        { "status": "CONVERTED", "message": "Converted to PDF/A",  "timestamp": "2026-12-03T08:52:19.456308630Z" },
+        { "status": "ARCHIVED",  "message": "Filed as FIL-000001", "timestamp": "2026-12-03T08:52:19.607011970Z" }
+    ],
+    "status": "ARCHIVED",
+    "convertedFormat": "PDF/A"
+}
+```
+
+### Confirm it arrived downstream
+
+```bash
+curl localhost:8080/downstream/archive/e9f49dc3-a146-406c-ad41-fbf943658c5c
+```
+
+```json
+{
+    "documentId": "e9f49dc3-a146-406c-ad41-fbf943658c5c",
+    "checksum": "c0439b9e4f921b2261932cdc4a020bff520ce8ef9b96a8cdb9e06782dd9cdae6",
+    "format": "PDF/A",
+    "filingReference": "FIL-000001",
+    "archivedAt": "2026-12-03T08:52:19.606812222Z"
+}
+```
+
+The checksum is the SHA-256 of the submitted content, so the same value appearing on both sides shows the document was not altered on the way.
+
+### Bad input gets a clear error
+
+```bash
+curl -i -X POST localhost:8080/api/documents -H 'Content-Type: application/json' \
+  -d '{"title":"","type":"INVOICE","content":"x"}'
+```
+
+```http
+HTTP/1.1 400
+Content-Type: application/json
+
+{"errors":[{"message":"title must not be blank","field":"title"}]}
+```
+
+The status page shows the same message:
+
+![A validation message shown on the status page](docs/screenshots/03-validation-error.png)
+
+### Submit over SOAP
+
+```bash
+curl -X POST localhost:8080/soap/documents -H 'Content-Type: text/xml' -d '
 <soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/">
   <soapenv:Body>
     <SubmitDocumentRequest>
-      <title>SOAP Invoice</title><type>INVOICE</type><content>Submitted over SOAP, total 50.00</content>
+      <title>SOAP Invoice</title>
+      <type>INVOICE</type>
+      <content>Submitted over SOAP, total 50.00</content>
     </SubmitDocumentRequest>
   </soapenv:Body>
 </soapenv:Envelope>'
 ```
 
-## Endpoints
+```xml
+<?xml version="1.0" encoding="UTF-8"?><soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"><soapenv:Body><SubmitDocumentResponse><documentId>f0dce357-d2e1-495d-86a3-d18d1d2490dc</documentId><status>RECEIVED</status></SubmitDocumentResponse></soapenv:Body></soapenv:Envelope>
+```
+
+A bad request (here an unknown document type) returns a SOAP fault with HTTP 500, as SOAP 1.1 specifies:
+
+```xml
+<soapenv:Fault><faultcode>soapenv:Client</faultcode><faultstring>Unknown document type: LETTER</faultstring></soapenv:Fault>
+```
+
+## API reference
+
+### REST
+
+| Method | Path | Success | Errors | Purpose |
+|---|---|---|---|---|
+| `POST` | `/api/documents` | `202` + `Location` header | `400` | Submit a document |
+| `GET` | `/api/documents` | `200` | | List documents, newest first |
+| `GET` | `/api/documents/{id}` | `200` | `404` | One document with status and history |
+| `GET` | `/api/documents/{id}/history` | `200` | `404` | Step-by-step history |
+| `GET` | `/downstream/archive` | `200` | | Everything the downstream system holds |
+| `GET` | `/downstream/archive/{id}` | `200` | `404` | What the downstream system received for one document |
+| `GET` | `/actuator/health` | `200` | | Health check |
+
+**Request body** (`POST /api/documents`)
+
+| Field | Type | Rules |
+|---|---|---|
+| `title` | string | Required, not blank, at most 120 characters |
+| `type` | string | Required: `INVOICE`, `CONTRACT` or `RECEIPT` |
+| `content` | string | Required, not blank |
+
+Validation errors return `400` with `{"errors":[{"field":"…","message":"…"}]}`. An unrecognised `type` or malformed JSON returns `400` with a message under the field `body`.
+
+### SOAP
+
+`POST /soap/documents` with a SOAP 1.1 envelope (`Content-Type: text/xml`).
+
+| Operation | Request elements | Response |
+|---|---|---|
+| `SubmitDocumentRequest` | `title`, `type` (case-insensitive), `content` | `SubmitDocumentResponse` with `documentId` and `status` |
+| `GetDocumentStatusRequest` | `documentId` | `GetDocumentStatusResponse` with `documentId` and `status` |
+
+Invalid input, unknown operations, unknown ids and malformed XML all return a `soapenv:Fault` with code `soapenv:Client` and HTTP 500. DOCTYPE declarations are rejected to rule out XXE attacks.
+
+### Test controls
 
 | Method | Path | Purpose |
 |---|---|---|
-| `POST` | `/api/documents` | Submit a document (`202 Accepted`) |
-| `GET` | `/api/documents` | List documents, newest first |
-| `GET` | `/api/documents/{id}` | One document with its status and history |
-| `GET` | `/api/documents/{id}/history` | Step-by-step history |
-| `POST` | `/soap/documents` | SOAP: `SubmitDocumentRequest`, `GetDocumentStatusRequest` |
-| `GET` | `/downstream/archive/{id}` | What the downstream system received |
-| `POST` | `/admin/faults/{VALIDATE\|CONVERT\|ARCHIVE}` | Inject a failure at a step |
-| `DELETE` | `/admin/faults` | Clear injected failures |
-| `POST` | `/admin/reset` | Clear documents, archive and faults |
-| `GET` | `/actuator/health` | Health check |
+| `POST` | `/admin/faults/{VALIDATE\|CONVERT\|ARCHIVE}` | Make that step fail for subsequent documents |
+| `GET` | `/admin/faults` | List active faults |
+| `DELETE` | `/admin/faults` | Clear all faults |
+| `POST` | `/admin/reset` | Clear documents, the downstream archive and all faults |
 
-**Pipeline rules:** `title`, `type` (`INVOICE`, `CONTRACT`, `RECEIPT`) and `content` are required. Content shorter than 10 characters is `REJECTED` during validation. Anything that fails is recorded in the history and never reaches the downstream archive.
+> These endpoints exist so tests can set up conditions. A real service would not expose them in production.
 
-## Run the tests
+### Pipeline rules
+
+- A document is `REJECTED` during validation if its content is shorter than 10 characters.
+- Conversion records the format as `PDF/A`.
+- Archiving gives the document a filing reference such as `FIL-000001` and stores it downstream.
+- Anything that fails is recorded in the history and never reaches the downstream archive.
+
+## Failure injection
+
+Break the filing step on purpose and watch the harness notice:
+
+```bash
+curl -X POST localhost:8080/admin/faults/ARCHIVE
+curl -X POST localhost:8080/api/documents -H 'Content-Type: application/json' \
+  -d '{"title":"Doomed","type":"CONTRACT","content":"Cannot be filed right now"}'
+```
+
+The submission is accepted and the first two steps succeed. The history then ends like this:
+
+```json
+"history": [
+    { "status": "RECEIVED",  "message": "Document received" },
+    { "status": "VALIDATED", "message": "Validation passed" },
+    { "status": "CONVERTED", "message": "Converted to PDF/A" },
+    { "status": "FAILED",    "message": "Fault injected at step ARCHIVE" }
+],
+"status": "FAILED"
+```
+
+and the downstream lookup returns `404`: the pipeline looked healthy right up to the last step, but the archive has no record of the document. That gap is what a test checking only the first response would miss, and what [`failure-injection.feature`](src/test/resources/features/failure-injection.feature) asserts. The failed document is also visible on the status page (the red `FAILED` card in the first screenshot).
+
+## Testing
+
+### Strategy
+
+The tests treat the application as a black box and talk to it over HTTP, the way a real client would.
+
+- **Asynchronous behaviour is polled, not slept.** Each scenario submits a document and uses Karate's `retry until` to wait for a terminal status, so the tests are quick when the system is quick and tolerant when it's slow.
+- **Downstream effects are verified.** A test passes only when the document reached the archive with the right checksum, format and filing reference.
+- **Expected values are independent.** The SHA-256 the tests expect is computed in test code ([`HarnessUtils`](src/test/java/io/github/kizito32/harness/HarnessUtils.java)), not read back from the application.
+- **Every scenario starts clean.** Each feature resets documents, the archive and faults first, so scenarios don't depend on each other or on execution order.
+- **Negative paths are first-class.** Validation errors, rejections, SOAP faults and injected failures each have their own scenarios.
+- **One suite, two targets.** The same features run in-process during `mvn verify` and against the real Docker image in CI.
+
+### Run the tests
 
 ```bash
 mvn verify
@@ -109,52 +327,114 @@ mvn org.codehaus.mojo:exec-maven-plugin:3.5.0:java \
   -Dexec.args="install --with-deps chromium"
 ```
 
-Karate reports are written to `target/karate-reports/karate-summary.html`.
-
-To run the Karate suite against a deployed instance instead of the embedded one:
+Run only the Karate suite against an instance that's already running (for example the Docker container):
 
 ```bash
 mvn test -Dtest=ExternalKarateTest -Dharness.external.url=http://localhost:8080
 ```
 
-### What the tests cover
+### Reports
 
-| Feature file | What it checks |
+Karate writes an HTML report to `target/karate-reports/karate-summary.html`. CI uploads it as an artifact on every run.
+
+![Karate summary report: 4 features, 26 scenarios, all passing](docs/screenshots/04-karate-report.png)
+
+### What's covered
+
+**26 Karate scenarios** across four features, plus **3 Playwright UI tests**.
+
+| Feature | Scenarios | What it checks |
+|---|---|---|
+| [`rest-document-lifecycle`](src/test/resources/features/rest-document-lifecycle.feature) | 6 | `202` on submit, polling to `ARCHIVED`, the exact step history, the independent checksum, the downstream record, the history endpoint, rejection of short content, newest-first ordering, `404`s |
+| [`rest-validation`](src/test/resources/features/rest-validation.feature) | 7 | Five invalid payloads (blank or missing title, missing type, blank content, unknown type) each get a `400` with a specific message, an over-long title is rejected, and nothing is stored after a failed validation |
+| [`soap-intake`](src/test/resources/features/soap-intake.feature) | 7 | Submit and track over SOAP then confirm downstream, cross-channel visibility through REST, four SOAP-fault cases, malformed XML |
+| [`failure-injection`](src/test/resources/features/failure-injection.feature) | 6 | A failure at each of the three steps fails the document with the right message and keeps it out of the archive, earlier history is preserved, recovery once the fault is cleared, unknown fault step rejected |
+
+| UI test | What it checks |
 |---|---|
-| `rest-document-lifecycle` | Submit, poll to `ARCHIVED`, exact step history, independent SHA-256 checksum match, downstream record, rejection of short content, ordering, 404s |
-| `rest-validation` | Each invalid payload gets a `400` with a specific message, and nothing is stored |
-| `soap-intake` | Submit and track over SOAP, cross-channel visibility via REST, SOAP faults for bad input, malformed XML |
-| `failure-injection` | A failure at each step fails the document with the right message, keeps it out of the archive, preserves the earlier history, and the pipeline recovers once the fault is cleared |
-| `StatusPageUiTest` | In a real browser: submit a document and watch it reach `ARCHIVED`, see validation messages, see an injected failure |
+| `submittedDocumentIsTrackedThroughEveryStep` | A document submitted through the page reaches `ARCHIVED`, with all four history entries and the filing reference |
+| `invalidSubmissionShowsTheValidationMessageAndAddsNothing` | The validation message appears and no document is added |
+| `injectedFailureIsVisibleOnThePage` | An injected `ARCHIVE` failure shows as `FAILED` with the right message |
 
-### See a test catch a failure
+### Writing a new scenario
 
-Break the filing step on purpose and watch the harness notice:
+Reusable steps live in [`src/test/resources/common`](src/test/resources/common):
 
-```bash
-curl -X POST localhost:8080/admin/faults/ARCHIVE
+```gherkin
+Scenario: A purchase order is archived
+  * def result = call read('classpath:common/submit-and-wait.feature') { title: 'PO 1001', type: 'CONTRACT', content: 'Purchase order for 10 licences' }
+  * match result.doc.status == 'ARCHIVED'
 ```
 
-A document submitted now ends as `FAILED` with the history `RECEIVED → VALIDATED → CONVERTED → FAILED`. The REST response was fine and the pipeline looked healthy up to the last step, but the downstream archive has no record of it. The `failure-injection` feature asserts exactly this, and the downstream check in the lifecycle feature fails if the archive step is broken.
+`submit-and-wait` submits the document, polls until it finishes and returns `id` and `doc`. Start each feature with `call read('classpath:common/reset.feature')`.
 
-## Design notes
+### Regenerating the screenshots
 
-- **Asynchronous by design.** Submission returns `202` and the pipeline runs on a worker thread, so the tests poll with Karate's `retry until` instead of sleeping for a fixed time.
-- **Independent verification.** The checksum the tests expect is computed in the test code, not read back from the application.
-- **Failure injection is part of the product.** Negative paths are tested the same way as the happy path, using deliberate faults instead of mocks.
-- **Same suite, two targets.** One set of features runs in-process in `mvn verify` and against the real Docker image in CI.
-- **Deliberate simplifications.** State is in memory. The SOAP endpoint is a SOAP 1.1 envelope handler without a WSDL. The "downstream system" lives in the same process, behind its own `/downstream` API.
+The images in this README come from a Playwright test that drives the real UI. It's skipped in normal builds:
+
+```bash
+mvn verify
+mvn test -Dtest=ScreenshotsTest -Dharness.screenshots.dir=docs/screenshots
+```
+
+## Continuous integration
+
+[`ci.yml`](.github/workflows/ci.yml) runs on every push and pull request.
+
+| Job | What it does |
+|---|---|
+| **Build and test** | Installs Java 17 and the Playwright browser, runs `mvn verify` (Karate in-process and the Playwright tests), captures screenshots, and uploads the Karate and Surefire reports |
+| **Docker image + Karate against the container** | Builds the image, starts it with Docker Compose, waits for `/actuator/health`, runs a smoke test of sample requests, then runs the full Karate suite against the container |
+
+## Configuration
+
+| Setting | Environment variable | Default | Purpose |
+|---|---|---|---|
+| Server port | `PORT` | `8080` | HTTP port |
+| Delay between pipeline steps | `HARNESS_STEP_DELAY_MS` | `150` | Slows the pipeline so documents visibly move through the steps. Tests use shorter delays |
 
 ## Project layout
 
 ```
-src/main/java/...           application: model, service (pipeline, archive, faults), web (REST, SOAP, admin)
-src/main/resources/static   status page
-src/test/resources/features Karate features
-src/test/resources/common   reusable Karate steps (reset, submit-and-wait)
-src/test/java/...           JUnit runners for Karate, Playwright UI tests
-.github/workflows/ci.yml    build, test, Docker smoke test
+src/main/java/io/github/kizito32/harness/
+    model/        DocumentRecord, statuses, request and history types
+    service/      PipelineService, DownstreamArchive, FaultRegistry, DocumentRepository
+    web/          REST, SOAP, downstream and admin controllers, error handling
+src/main/resources/static/    the status page
+src/test/java/…               Karate runners, Playwright tests, helpers
+src/test/resources/features/  Karate features
+src/test/resources/common/    reusable Karate steps (reset, submit-and-wait)
+docs/screenshots/             images used in this README
+.github/workflows/ci.yml      CI pipeline
+Dockerfile, docker-compose.yml
 ```
+
+## Design decisions and limitations
+
+- **Asynchronous by design.** Returning `202` and processing on a worker thread is what makes the testing interesting: a test has to wait for, and then verify, an outcome.
+- **The "downstream system" lives in the same process.** It's kept behind its own `/downstream` API so tests treat it as a separate system. In a real setup it would be an independent service.
+- **State is in memory.** Restarting the application clears everything. That keeps the project easy to run and reset.
+- **SOAP is deliberately small.** It's a SOAP 1.1 envelope handler with two operations and no WSDL, enough to exercise SOAP-style testing without a code-generation toolchain.
+- **Fault injection is global.** An injected fault applies to every document until cleared, which is why the feature files run serially and reset state between scenarios.
+- **Admin endpoints are unauthenticated.** They exist for tests only and would not ship to production.
+
+## Troubleshooting
+
+| Symptom | Likely cause and fix |
+|---|---|
+| Playwright tests fail with "Executable doesn't exist" | The browser isn't installed. Run the one-time install command in [Run the tests](#run-the-tests) |
+| Karate scenarios time out waiting for `ARCHIVED` | The pipeline is slow or a fault is still active. Call `POST /admin/reset` and try again |
+| `ExternalKarateTest` is skipped | It only runs when `-Dharness.external.url=…` is set |
+| Port 8080 is already in use | Set `PORT` (for example `PORT=9090 mvn spring-boot:run`) |
+| `docker compose up` can't reach the app | Wait for `http://localhost:8080/actuator/health` to report `UP` |
+
+## Ideas for next steps
+
+- Replace the in-process downstream with a separate service in Docker Compose
+- Persist state in a database and test restart behaviour
+- Add a WSDL and contract tests for the SOAP interface
+- Add performance checks (for example Karate with Gatling) to see how the pipeline behaves under load
+- Publish the Karate HTML report from CI to GitHub Pages
 
 ## License
 
