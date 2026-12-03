@@ -89,6 +89,8 @@ class ScreenshotsTest {
             page.getByTestId("content-input").fill("Some content that is long enough");
             page.getByTestId("submit-button").click();
             assertThat(page.getByTestId("form-message")).containsText("title must not be blank");
+            page.mouse().move(0, 0);
+            page.waitForTimeout(400);
             page.locator("#submit").screenshot(new Locator.ScreenshotOptions().setPath(dir.resolve("03-validation-error.png")));
 
             Path report = Path.of("target", "karate-reports", "karate-summary.html").toAbsolutePath();
@@ -106,6 +108,7 @@ class ScreenshotsTest {
             Page page = context.newPage();
             page.navigate("http://localhost:" + port);
             assertThat(page.getByTestId("doc-row")).hasCount(4);
+            page.locator("#documents").scrollIntoViewIfNeeded();
             page.waitForTimeout(SETTLE_MS);
             page.screenshot(new Page.ScreenshotOptions().setPath(dir.resolve("05-mobile.png")));
         }

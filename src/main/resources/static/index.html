@@ -93,8 +93,7 @@
         .stat.grey { background: var(--grey); }
         .stat.lime { background: var(--lime); }
         .stat.dark { background: var(--dark); color: var(--white); }
-        .stat.white { background: var(--white); }
-        .stat.white .value { background: linear-gradient(transparent 62%, var(--amber) 62%); width: fit-content; padding: 0 4px; }
+        .stat.amber { background: var(--amber); }
 
         /* Layout */
         .layout { display: grid; grid-template-columns: 380px 1fr; gap: 32px; align-items: start; }
@@ -193,6 +192,9 @@
         }
         @media (max-width: 620px) {
             .page { padding: 16px 16px 32px; }
+            .nav { gap: 12px; }
+            .brand { font-size: 1.1rem; white-space: nowrap; gap: 8px; }
+            .health { padding: 7px 12px; font-size: .8rem; white-space: nowrap; border-radius: 12px; }
             .stats { grid-template-columns: 1fr 1fr; gap: 12px; }
             .stat { padding: 16px 18px; }
             .stat .value { font-size: 2.4rem; }
@@ -257,16 +259,16 @@
             </g>
             <g font-family="Space Grotesk, Arial, sans-serif" font-weight="700" font-size="12" letter-spacing="1.2" text-anchor="middle" fill="#191A23">
                 <text x="92" y="322">RECEIVED</text>
-                <text x="206" y="196">VALIDATED</text>
+                <text x="206" y="108">VALIDATED</text>
                 <text x="330" y="308">CONVERTED</text>
-                <text x="394" y="158">ARCHIVED</text>
+                <text x="394" y="70">ARCHIVED</text>
             </g>
             <g>
                 <rect x="-14" y="-18" width="28" height="36" rx="6" fill="#FFFFFF" stroke="#191A23" stroke-width="3"/>
                 <path d="M-7 -6h14M-7 1h14M-7 8h8" stroke="#191A23" stroke-width="2.4" stroke-linecap="round"/>
                 <animateMotion dur="7s" repeatCount="indefinite" rotate="0" keyPoints="0;1" keyTimes="0;1" calcMode="spline" keySplines=".45 0 .35 1"><mpath href="#route"/></animateMotion>
             </g>
-            <path d="M430 70l5 12 12 5-12 5-5 12-5-12-12-5 12-5z" fill="#191A23"/>
+            <path d="M416 296l5 12 12 5-12 5-5 12-5-12-12-5 12-5z" fill="#191A23"/>
             <path d="M62 78l3 8 8 3-8 3-3 8-3-8-8-3 8-3z" fill="#FFFFFF" stroke="#191A23" stroke-width="1.5"/>
         </svg>
     </section>
@@ -275,7 +277,7 @@
         <div class="stat grey"><span class="label">Total documents</span><span class="value" id="stat-total" data-testid="stat-total">0</span><span class="hint">submitted this session</span></div>
         <div class="stat lime"><span class="label">Archived</span><span class="value" id="stat-archived" data-testid="stat-archived">0</span><span class="hint">filed downstream</span></div>
         <div class="stat dark"><span class="label">In progress</span><span class="value" id="stat-progress" data-testid="stat-progress">0</span><span class="hint">moving through the steps</span></div>
-        <div class="stat white"><span class="label">Needs attention</span><span class="value" id="stat-problems" data-testid="stat-problems">0</span><span class="hint">rejected or failed</span></div>
+        <div class="stat amber"><span class="label">Needs attention</span><span class="value" id="stat-problems" data-testid="stat-problems">0</span><span class="hint">rejected or failed</span></div>
     </section>
 
     <main id="main" class="layout">
