@@ -105,6 +105,59 @@ class StatusPageUiTest {
         }
     }
 
+    @Test
+    void summaryCardsAndFiltersReflectTheDocuments() {
+        try (BrowserContext context = browser.newContext()) {
+            Page page = context.newPage();
+            page.navigate(baseUrl());
+
+            submitAndConfirm(page, "Filter Invoice", "Invoice for the filter test, total 10.00");
+            submitAndConfirm(page, "Filter Receipt", "tiny");
+
+            assertThat(rowFor(page, "Filter Invoice").getByTestId("doc-status"))
+                    .hasText("ARCHIVED", new LocatorAssertions.HasTextOptions().setTimeout(UI_TIMEOUT_MS));
+            assertThat(rowFor(page, "Filter Receipt").getByTestId("doc-status"))
+                    .hasText("REJECTED", new LocatorAssertions.HasTextOptions().setTimeout(UI_TIMEOUT_MS));
+
+            assertThat(page.getByTestId("stat-total")).hasText("2");
+            assertThat(page.getByTestId("stat-archived")).hasText("1");
+            assertThat(page.getByTestId("stat-problems")).hasText("1");
+
+            page.getByTestId("filter-problem").click();
+            assertThat(page.locator("[data-testid=doc-row]:visible")).hasCount(1);
+            assertThat(page.locator("[data-testid=doc-row]:visible")).containsText("Filter Receipt");
+        }
+    }
+
+    @Test
+    void failureToggleInjectsAndClearsAFault() {
+        try (BrowserContext context = browser.newContext()) {
+            Page page = context.newPage();
+            page.navigate(baseUrl());
+
+            Locator toggle = page.getByTestId("fault-ARCHIVE");
+            toggle.click();
+            assertThat(toggle).hasAttribute("aria-pressed", "true");
+
+            submitAndConfirm(page, "Toggle Contract", "A contract submitted while archive is down");
+            assertThat(rowFor(page, "Toggle Contract").getByTestId("doc-status"))
+                    .hasText("FAILED", new LocatorAssertions.HasTextOptions().setTimeout(UI_TIMEOUT_MS));
+
+            toggle.click();
+            assertThat(toggle).hasAttribute("aria-pressed", "false");
+
+            submitAndConfirm(page, "Recovered Contract", "A contract submitted after the fault is cleared");
+            assertThat(rowFor(page, "Recovered Contract").getByTestId("doc-status"))
+                    .hasText("ARCHIVED", new LocatorAssertions.HasTextOptions().setTimeout(UI_TIMEOUT_MS));
+        }
+    }
+
+    private static void submitAndConfirm(Page page, String title, String content) {
+        fillForm(page, title, content);
+        page.getByTestId("submit-button").click();
+        assertThat(page.getByTestId("form-message")).containsText("Accepted");
+    }
+
     private static Locator rowFor(Page page, String title) {
         return page.getByTestId("doc-row").filter(new Locator.FilterOptions().setHasText(title));
     }

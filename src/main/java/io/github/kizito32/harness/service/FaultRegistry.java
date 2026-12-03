@@ -14,6 +14,10 @@ public class FaultRegistry {
         active.add(step);
     }
 
+    public void disable(PipelineStep step) {
+        active.remove(step);
+    }
+
     public boolean isActive(PipelineStep step) {
         return active.contains(step);
     }

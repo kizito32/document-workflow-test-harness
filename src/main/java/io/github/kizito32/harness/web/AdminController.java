@@ -37,6 +37,12 @@ public class AdminController {
         return faults.activeFaults();
     }
 
+    @DeleteMapping("/faults/{step}")
+    public Set<PipelineStep> disableFault(@PathVariable PipelineStep step) {
+        faults.disable(step);
+        return faults.activeFaults();
+    }
+
     @DeleteMapping("/faults")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void clearFaults() {

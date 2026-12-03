@@ -60,6 +60,23 @@ Feature: Failure injection - failures are tracked and nothing reaches downstream
     * def recovered = call read('classpath:common/submit-and-wait.feature') { title: 'After recovery', type: 'INVOICE', content: 'Submitted once archive is back' }
     * match recovered.doc.status == 'ARCHIVED'
 
+  Scenario: A single fault can be cleared while others stay active
+    Given url baseUrl
+    And path 'admin', 'faults', 'CONVERT'
+    When method post
+    Then status 200
+    Given url baseUrl
+    And path 'admin', 'faults', 'ARCHIVE'
+    When method post
+    Then status 200
+
+    Given url baseUrl
+    And path 'admin', 'faults', 'ARCHIVE'
+    When method delete
+    Then status 200
+    And match response == '#[1]'
+    And match response[0] == 'CONVERT'
+
   Scenario: An unknown fault step is rejected
     Given url baseUrl
     And path 'admin', 'faults', 'TELEPORT'

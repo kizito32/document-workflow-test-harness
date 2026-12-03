@@ -11,6 +11,7 @@ import com.microsoft.playwright.assertions.LocatorAssertions;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import org.junit.jupiter.api.AfterAll;
@@ -32,6 +33,7 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 class ScreenshotsTest {
 
     private static final double TIMEOUT_MS = 20_000;
+    private static final double SETTLE_MS = 800;
 
     private static Playwright playwright;
     private static Browser browser;
@@ -57,15 +59,16 @@ class ScreenshotsTest {
         Files.createDirectories(dir);
         send("POST", "/admin/reset");
 
-        Browser.NewContextOptions options = new Browser.NewContextOptions()
-                .setViewportSize(1100, 760)
+        Browser.NewContextOptions desktop = new Browser.NewContextOptions()
+                .setViewportSize(1280, 900)
                 .setDeviceScaleFactor(1.5);
 
-        try (BrowserContext context = browser.newContext(options)) {
+        try (BrowserContext context = browser.newContext(desktop)) {
             Page page = context.newPage();
             page.navigate("http://localhost:" + port);
-            assertThat(page.getByTestId("submit-button")).isVisible();
-            shot(page, dir.resolve("01-status-page.png"), false);
+            assertThat(page.getByTestId("health")).containsText("API online");
+            page.waitForTimeout(SETTLE_MS);
+            fullPage(page, dir.resolve("01-status-page.png"));
 
             submit(page, "Invoice 2026-001", "INVOICE", "Invoice 2026-001: 3 x consulting day, total R 15 000.00");
             waitForStatus(page, "Invoice 2026-001", "ARCHIVED");
@@ -79,25 +82,37 @@ class ScreenshotsTest {
             waitForStatus(page, "Contract that cannot be filed", "FAILED");
             send("DELETE", "/admin/faults");
 
-            shot(page, dir.resolve("02-pipeline-overview.png"), true);
+            page.waitForTimeout(SETTLE_MS);
+            fullPage(page, dir.resolve("02-pipeline-overview.png"));
 
             page.getByTestId("title-input").fill("");
             page.getByTestId("content-input").fill("Some content that is long enough");
             page.getByTestId("submit-button").click();
             assertThat(page.getByTestId("form-message")).containsText("title must not be blank");
-            shot(page, dir.resolve("03-validation-error.png"), false);
+            page.locator("#submit").screenshot(new Locator.ScreenshotOptions().setPath(dir.resolve("03-validation-error.png")));
 
             Path report = Path.of("target", "karate-reports", "karate-summary.html").toAbsolutePath();
             if (Files.exists(report)) {
                 page.navigate(report.toUri().toString());
                 page.waitForLoadState();
-                shot(page, dir.resolve("04-karate-report.png"), false);
+                page.screenshot(new Page.ScreenshotOptions().setPath(dir.resolve("04-karate-report.png")));
             }
+        }
+
+        Browser.NewContextOptions phone = new Browser.NewContextOptions()
+                .setViewportSize(390, 844)
+                .setDeviceScaleFactor(2);
+        try (BrowserContext context = browser.newContext(phone)) {
+            Page page = context.newPage();
+            page.navigate("http://localhost:" + port);
+            assertThat(page.getByTestId("doc-row")).hasCount(4);
+            page.waitForTimeout(SETTLE_MS);
+            page.screenshot(new Page.ScreenshotOptions().setPath(dir.resolve("05-mobile.png")));
         }
     }
 
-    private static void shot(Page page, Path path, boolean fullPage) {
-        page.screenshot(new Page.ScreenshotOptions().setPath(path).setFullPage(fullPage));
+    private static void fullPage(Page page, Path path) {
+        page.screenshot(new Page.ScreenshotOptions().setPath(path).setFullPage(true));
     }
 
     private static void submit(Page page, String title, String type, String content) {
@@ -105,6 +120,7 @@ class ScreenshotsTest {
         page.getByTestId("type-select").selectOption(type);
         page.getByTestId("content-input").fill(content);
         page.getByTestId("submit-button").click();
+        assertThat(page.getByTestId("form-message")).containsText("Accepted");
     }
 
     private static void waitForStatus(Page page, String title, String status) {
@@ -117,6 +133,6 @@ class ScreenshotsTest {
         HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
                 .method(method, HttpRequest.BodyPublishers.noBody())
                 .build();
-        HttpClient.newHttpClient().send(request, java.net.http.HttpResponse.BodyHandlers.discarding());
+        HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.discarding());
     }
 }
