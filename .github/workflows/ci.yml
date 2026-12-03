@@ -29,6 +29,16 @@ jobs:
       - name: Run all tests
         run: mvn -B verify
 
+      - name: Capture README screenshots
+        run: mvn -B test -Dtest=ScreenshotsTest -Dharness.screenshots.dir=target/screenshots
+
+      - name: Upload screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: target/screenshots
+          if-no-files-found: warn
+
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -66,6 +76,37 @@ jobs:
           echo "Application did not become healthy in time"
           docker compose logs
           exit 1
+
+      - name: Smoke test with sample requests
+        run: |
+          base=http://localhost:8080
+          echo "### POST /api/documents"
+          curl -s -i -X POST $base/api/documents -H 'Content-Type: application/json' \
+            -d '{"title":"Invoice 1","type":"INVOICE","content":"Invoice 1: total 100.00"}' | tee /tmp/submit.txt
+          id=$(grep -o '"id":"[^"]*"' /tmp/submit.txt | head -1 | cut -d'"' -f4)
+          sleep 2
+          echo; echo "### GET /api/documents/$id"
+          curl -s $base/api/documents/$id | python3 -m json.tool
+          echo "### GET /downstream/archive/$id"
+          curl -s $base/downstream/archive/$id | python3 -m json.tool
+          echo "### POST invalid payload"
+          curl -s -i -X POST $base/api/documents -H 'Content-Type: application/json' \
+            -d '{"title":"","type":"INVOICE","content":"x"}'
+          echo; echo "### SOAP SubmitDocumentRequest"
+          curl -s -X POST $base/soap/documents -H 'Content-Type: text/xml' \
+            -d '<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"><soapenv:Body><SubmitDocumentRequest><title>SOAP Invoice</title><type>INVOICE</type><content>Submitted over SOAP, total 50.00</content></SubmitDocumentRequest></soapenv:Body></soapenv:Envelope>'
+          echo; echo "### SOAP fault"
+          curl -s -X POST $base/soap/documents -H 'Content-Type: text/xml' \
+            -d '<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"><soapenv:Body><SubmitDocumentRequest><title>T</title><type>LETTER</type><content>long enough content</content></SubmitDocumentRequest></soapenv:Body></soapenv:Envelope>'
+          echo; echo "### Inject ARCHIVE fault and submit"
+          curl -s -X POST $base/admin/faults/ARCHIVE; echo
+          curl -s -X POST $base/api/documents -H 'Content-Type: application/json' \
+            -d '{"title":"Doomed","type":"CONTRACT","content":"Cannot be filed right now"}' > /tmp/doomed.json
+          did=$(grep -o '"id":"[^"]*"' /tmp/doomed.json | head -1 | cut -d'"' -f4)
+          sleep 2
+          curl -s $base/api/documents/$did | python3 -m json.tool
+          curl -s -o /dev/null -w "downstream lookup: HTTP %{http_code}\n" $base/downstream/archive/$did
+          curl -s -X POST $base/admin/reset
 
       - name: Run the Karate suite against the container
         run: mvn -B test -Dtest=ExternalKarateTest -Dharness.external.url=http://localhost:8080
