@@ -522,20 +522,29 @@
         applyFilter();
     }
 
+    let docsRequest = 0;
+    let faultsRequest = 0;
+
     async function refresh() {
+        const mine = ++docsRequest;
         try {
             const response = await fetch('/api/documents');
-            if (response.ok) render(await response.json());
+            if (!response.ok) return;
+            const docs = await response.json();
+            // Ignore a response that was overtaken by a newer request
+            if (mine === docsRequest) render(docs);
         } catch (e) {
             // Keep the last rendered state if the server is briefly unreachable
         }
     }
 
     async function refreshFaults() {
+        const mine = ++faultsRequest;
         try {
             const response = await fetch('/admin/faults');
             if (!response.ok) return;
             const active = new Set(await response.json());
+            if (mine !== faultsRequest) return;
             document.querySelectorAll('[data-fault]').forEach(button => {
                 button.setAttribute('aria-pressed', String(active.has(button.dataset.fault)));
             });
